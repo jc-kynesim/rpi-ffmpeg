@@ -1241,6 +1241,18 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
 
     av_log(avctx, AV_LOG_TRACE, "<<< %s\n", __func__);
 
+    if (priv->num_capture_buffers + avctx->extra_hw_frames > 32) {
+        av_log(avctx, AV_LOG_WARNING, "Num Capture buffers (%d) + extra_hw_frames (%d) > 32: Clamped\n",
+               priv->num_capture_buffers, avctx->extra_hw_frames);
+        priv->num_capture_buffers = 32;
+    }
+    else {
+        av_log(avctx, AV_LOG_DEBUG, "Num Capture buffers (%d) + extra_hw_frames (%d) = %d\n",
+               priv->num_capture_buffers, avctx->extra_hw_frames,
+               priv->num_capture_buffers + avctx->extra_hw_frames);
+        priv->num_capture_buffers += avctx->extra_hw_frames;
+    }
+
     ret = ff_v4l2_m2m_create_context(priv, &s);
     if (ret < 0)
         return ret;
