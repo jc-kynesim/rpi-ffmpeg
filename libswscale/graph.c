@@ -55,7 +55,7 @@ int ff_sws_pass_aligned_width(const SwsPass *pass, int width)
 }
 
 /* Allocates one buffer per plane */
-static int frame_alloc_planes(AVFrame *dst)
+static int frame_alloc_planes(AVFrame *dst, int padding[4])
 {
     int ret = av_image_check_size2(dst->width, dst->height, INT64_MAX,
                                    dst->format, 0, NULL);
@@ -63,7 +63,7 @@ static int frame_alloc_planes(AVFrame *dst)
         return ret;
 
     const int align = av_cpu_max_align();
-    const int aligned_w = FFALIGN(dst->width, align);
+    const int aligned_w = FFALIGN(dst->width + 1, align); /* add space for over-write */
     ret = av_image_fill_linesizes(dst->linesize, dst->format, aligned_w);
     if (ret < 0)
         return ret;
@@ -85,6 +85,11 @@ static int frame_alloc_planes(AVFrame *dst)
             return AVERROR(ENOMEM);
         dst->data[i] = buf->data;
         dst->buf[i] = buf;
+    }
+
+    for (int i = 0; i < 4 && dst->data[i]; i++) {
+        padding[i] = dst->linesize[i] -
+                     av_image_get_linesize(dst->format, dst->width, i);
     }
 
     return 0;
@@ -128,6 +133,7 @@ static int pass_alloc_output(SwsPass *pass)
     avframe->height = buffer->height;
 
     int ret;
+    int padding[4] = {0};
 
 #if CONFIG_VULKAN
     const SwsGraph *graph = pass->graph;
@@ -144,7 +150,7 @@ static int pass_alloc_output(SwsPass *pass)
 #endif
 
     avframe->format = pass->format;
-    ret = frame_alloc_planes(avframe);
+    ret = frame_alloc_planes(avframe, padding);
     if (ret < 0) {
         av_frame_free(&avframe);
         return ret;
@@ -155,6 +161,7 @@ done:
 #endif
     buffer->avframe = avframe;
     ff_sws_frame_from_avframe(&buffer->frame, avframe);
+    memcpy(buffer->frame.padding, padding, sizeof(padding));
     return 0;
 }
 
@@ -266,17 +273,18 @@ static void run_copy(const SwsFrame *out, const SwsFrame *in, int y, int h,
         const int lines = h >> ff_fmt_vshift(in->format, i);
         av_assert1(in_data[i]);
 
+        if (i == 1 && av_pix_fmt_desc_get(in->format)->flags & AV_PIX_FMT_FLAG_PAL) {
+            if (!y && in->data[1] != out->data[1])
+                memcpy(out->data[1], in->data[1], AVPALETTE_SIZE);
+            break;
+        }
+
         if (in_data[i] == out_data[i]) {
             av_assert0(in->linesize[i] == out->linesize[i]);
-        } else if (in->linesize[i] == out->linesize[i]) {
-            memcpy(out_data[i], in_data[i], lines * out->linesize[i]);
         } else {
-            const int linesize = FFMIN(out->linesize[i], in->linesize[i]);
-            for (int j = 0; j < lines; j++) {
-                memcpy(out_data[i], in_data[i], linesize);
-                in_data[i]  += in->linesize[i];
-                out_data[i] += out->linesize[i];
-            }
+            ff_copyPlane(in_data[i], in->linesize[i], 0, lines,
+                         av_image_get_linesize(out->format, out->width, i),
+                         out_data[i], out->linesize[i]);
         }
     }
 }
@@ -980,7 +988,7 @@ static void get_field(SwsGraph *graph, const SwsFormat *fmt,
 
     /* Take only every second line */
     for (int i = 0; i < 4; i++)
-        frame->linesize[i] <<= 1;
+        frame->linesize[i] *= 2;
 
     frame->height = (frame->height + (fmt->field == FIELD_TOP)) >> 1;
 }
@@ -993,6 +1001,10 @@ int ff_sws_graph_run(SwsGraph *graph, const AVFrame *dst, const AVFrame *src)
     SwsFrame src_field, dst_field;
     get_field(graph, &graph->dst, dst, &dst_field);
     get_field(graph, &graph->src, src, &src_field);
+
+    /* AVFrame.data requires 16 bytes of padding after the planes for reading */
+    for (int i = 0; i < 4; i++)
+        src_field.padding[i] = 16;
 
     for (int i = 0; i < graph->num_passes; i++) {
         const SwsPass *pass = graph->passes[i];

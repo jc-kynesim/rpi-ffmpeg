@@ -419,6 +419,7 @@ const FFFilter ff_vsink_buffer = {
     .activate      = activate,
     FILTER_INPUTS(avfilter_vsink_buffer_inputs),
     FILTER_QUERY_FUNC2(vsink_query_formats),
+    .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 };
 
 static const AVFilterPad inputs_audio[] = {

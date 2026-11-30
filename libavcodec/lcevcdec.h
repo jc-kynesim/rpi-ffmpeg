@@ -39,6 +39,7 @@ typedef struct FFLCEVCContext {
     struct CodedBitstreamContext *cbc;
     struct CodedBitstreamFragment *frag;
     struct AVRefStructPool *frame_pool; ///< pool of FFLCEVCFrame
+    int64_t last_pts;
     int loglevel;
     int initialized;
 } FFLCEVCContext;
@@ -52,7 +53,9 @@ typedef struct FFLCEVCFrame {
 
 int ff_lcevc_alloc(FFLCEVCContext **plcevc, int loglevel);
 int ff_lcevc_process(void *logctx, struct AVFrame *frame);
+void ff_lcevc_flush(FFLCEVCContext *lcevc);
 int ff_lcevc_parse_frame(FFLCEVCContext *lcevc, const struct AVFrame *frame,
-                         enum AVPixelFormat *format, int *width, int *height);
+                         enum AVPixelFormat *format, enum AVPixelFormat *base_format,
+                         int *width, int *height);
 
 #endif /* AVCODEC_LCEVCDEC_H */
