@@ -1206,9 +1206,9 @@ static int libplacebo_config_output(AVFilterLink *outlink)
     RET(ff_scale_eval_dimensions(s, s->w_expr, s->h_expr, inlink, outlink,
                                  &outlink->w, &outlink->h));
 
-    ff_scale_adjust_dimensions(inlink, &outlink->w, &outlink->h,
-                               s->force_original_aspect_ratio,
-                               s->force_divisible_by);
+    RET(ff_scale_adjust_dimensions(inlink, &outlink->w, &outlink->h,
+                                   s->force_original_aspect_ratio,
+                                   s->force_divisible_by));
 
     if (s->normalize_sar || s->nb_inputs > 1) {
         /* SAR is normalized, or we have multiple inputs, set out to 1:1 */
@@ -1464,6 +1464,6 @@ const AVFilter ff_vf_libplacebo = {
     FILTER_OUTPUTS(libplacebo_outputs),
     FILTER_QUERY_FUNC(libplacebo_query_format),
     .priv_class     = &libplacebo_class,
-    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE,
+    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE | FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
     .flags          = AVFILTER_FLAG_HWDEVICE | AVFILTER_FLAG_DYNAMIC_INPUTS,
 };

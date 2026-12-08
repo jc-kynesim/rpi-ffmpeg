@@ -388,7 +388,7 @@ static int file_read_dir(URLContext *h, AVIODirEntry **next)
     }
 
     (*next)->name = av_strdup(dir->d_name);
-    return 0;
+    return (*next)->name ? 0 : AVERROR(ENOMEM);
 #else
     return AVERROR(ENOSYS);
 #endif /* HAVE_LSTAT */
@@ -621,6 +621,11 @@ static int android_content_open(URLContext *h, const char *filename, int flags)
     ret = ff_jni_exception_check(env, 1, c);
     if (ret < 0)
         goto done;
+    if (!parcel_file_descriptor) {
+        av_log(c, AV_LOG_ERROR, "file descriptor is null\n");
+        ret = AVERROR_EXTERNAL;
+        goto done;
+    }
 
     fd = (*env)->CallIntMethod(env, parcel_file_descriptor, jfields.detach_fd_id);
     ret = ff_jni_exception_check(env, 1, c);
@@ -628,8 +633,9 @@ static int android_content_open(URLContext *h, const char *filename, int flags)
         goto done;
 
     if (fstat(fd, &st) < 0) {
+        ret = AVERROR(errno);
         close(fd);
-        return AVERROR(errno);
+        goto done;
     }
 
     c->fd = fd;

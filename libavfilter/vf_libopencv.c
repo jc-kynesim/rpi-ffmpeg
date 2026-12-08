@@ -41,9 +41,9 @@
 #include "formats.h"
 #include "video.h"
 
-static void fill_iplimage_from_frame(IplImage *img, const AVFrame *frame, enum AVPixelFormat pixfmt)
+static void fill_iplimage_from_frame(IplImage **_img, const AVFrame *frame, enum AVPixelFormat pixfmt)
 {
-    IplImage *tmpimg;
+    IplImage *img;
     int depth, channels_nb;
 
     if      (pixfmt == AV_PIX_FMT_GRAY8) { depth = IPL_DEPTH_8U;  channels_nb = 1; }
@@ -51,8 +51,7 @@ static void fill_iplimage_from_frame(IplImage *img, const AVFrame *frame, enum A
     else if (pixfmt == AV_PIX_FMT_BGR24) { depth = IPL_DEPTH_8U;  channels_nb = 3; }
     else return;
 
-    tmpimg = cvCreateImageHeader((CvSize){frame->width, frame->height}, depth, channels_nb);
-    *img = *tmpimg;
+    *_img = img = cvCreateImageHeader((CvSize){frame->width, frame->height}, depth, channels_nb);
     img->imageData = img->imageDataOrigin = frame->data[0];
     img->dataOrder = IPL_DATA_ORDER_PIXEL;
     img->origin    = IPL_ORIGIN_TL;
@@ -135,11 +134,14 @@ static int read_shape_from_file(int *cols, int *rows, int **values, const char *
                                 void *log_ctx)
 {
     uint8_t *buf, *p, *pend;
-    size_t size;
-    int ret, i, j, w;
+    size_t size, i;
+    int ret, j, w;
 
     if ((ret = av_file_map(filename, &buf, &size, 0, log_ctx)) < 0)
         return ret;
+
+    /* the file alone defines the size of the shape */
+    *cols = *rows = 0;
 
     /* prescan file to get the number of lines and the maximum width */
     w = 0;
@@ -155,9 +157,15 @@ static int read_shape_from_file(int *cols, int *rows, int **values, const char *
             w = 0;
         } else if (w == INT_MAX) {
             av_log(log_ctx, AV_LOG_ERROR, "Overflow on the number of columns in the file\n");
-            return AVERROR_INVALIDDATA;
-        }
-        w++;
+            ret = AVERROR_INVALIDDATA;
+            goto end;
+        } else
+            w++;
+    }
+    if (*cols == 0) {
+        av_log(log_ctx, AV_LOG_ERROR, "No columns in the shape file\n");
+        ret = AVERROR_INVALIDDATA;
+        goto end;
     }
     if (*rows > (SIZE_MAX / sizeof(int) / *cols)) {
         av_log(log_ctx, AV_LOG_ERROR, "File with size %dx%d is too big\n",
@@ -175,7 +183,9 @@ static int read_shape_from_file(int *cols, int *rows, int **values, const char *
     pend = buf + size-1;
     for (i = 0; i < *rows; i++) {
         for (j = 0;; j++) {
-            if (p > pend || *p == '\n') {
+            if (p > pend)
+                break;
+            if (*p == '\n') {
                 p++;
                 break;
             } else
@@ -185,6 +195,8 @@ static int read_shape_from_file(int *cols, int *rows, int **values, const char *
 
 end:
     av_file_unmap(buf, size);
+    if (ret < 0)
+        return ret;
 
 #ifdef DEBUG
     {
@@ -195,7 +207,7 @@ end:
             for (j = 0; j < *cols; j++)
                 line[j] = (*values)[i * *cols + j] ? '@' : ' ';
             line[j] = 0;
-            av_log(log_ctx, AV_LOG_DEBUG, "%3d: %s\n", i, line);
+            av_log(log_ctx, AV_LOG_DEBUG, "%3zu: %s\n", i, line);
         }
         av_free(line);
     }
@@ -218,7 +230,7 @@ static int parse_iplconvkernel(IplConvKernel **kernel, char *buf, void *log_ctx)
     else if (!strcmp(shape_str, "custom" )) {
         shape = CV_SHAPE_CUSTOM;
         if ((ret = read_shape_from_file(&cols, &rows, &values, shape_filename, log_ctx)) < 0)
-            return ret;
+            goto out;
     } else {
         av_log(log_ctx, AV_LOG_ERROR,
                "Shape unspecified or type '%s' unknown.\n", shape_str);
@@ -229,6 +241,12 @@ static int parse_iplconvkernel(IplConvKernel **kernel, char *buf, void *log_ctx)
     if (rows <= 0 || cols <= 0) {
         av_log(log_ctx, AV_LOG_ERROR,
                "Invalid non-positive values for shape size %dx%d\n", cols, rows);
+        ret = AVERROR(EINVAL);
+        goto out;
+    }
+
+    if (rows > (INT_MAX - sizeof(IplConvKernel) - 32) / sizeof(int) / cols) {
+        av_log(log_ctx, AV_LOG_ERROR, "Shape size %dx%d is too big\n", cols, rows);
         ret = AVERROR(EINVAL);
         goto out;
     }
@@ -299,6 +317,8 @@ static av_cold void dilate_uninit(AVFilterContext *ctx)
     OCVContext *s = ctx->priv;
     DilateContext *dilate = s->priv;
 
+    if (!dilate)
+        return;
     cvReleaseStructuringElement(&dilate->kernel);
 }
 
@@ -371,7 +391,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
     OCVContext *s = ctx->priv;
     AVFilterLink *outlink= inlink->dst->outputs[0];
     AVFrame *out;
-    IplImage inimg, outimg;
+    IplImage *inimg, *outimg;
 
     out = ff_get_video_buffer(outlink, outlink->w, outlink->h);
     if (!out) {
@@ -382,10 +402,12 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
 
     fill_iplimage_from_frame(&inimg , in , inlink->format);
     fill_iplimage_from_frame(&outimg, out, inlink->format);
-    s->end_frame_filter(ctx, &inimg, &outimg);
-    fill_frame_from_iplimage(out, &outimg, inlink->format);
+    s->end_frame_filter(ctx, inimg, outimg);
+    fill_frame_from_iplimage(out, outimg, inlink->format);
 
     av_frame_free(&in);
+    cvReleaseImageHeader(&inimg);
+    cvReleaseImageHeader(&outimg);
 
     return ff_filter_frame(outlink, out);
 }

@@ -29,6 +29,7 @@
 #include "libavutil/avstring.h"
 #include "libavutil/parseutils.h"
 #include "avformat.h"
+#include "avio_internal.h"
 #include "demux.h"
 #include "internal.h"
 
@@ -146,7 +147,8 @@ static int vivo_read_header(AVFormatContext *s)
             break;
 
         if (vivo->length <= 1024) {
-            avio_read(s->pb, vivo->text, vivo->length);
+            if ((ret = ffio_read_size(s->pb, vivo->text, vivo->length)) < 0)
+                return ret;
             vivo->text[vivo->length] = 0;
         } else {
             av_log(s, AV_LOG_WARNING, "too big header, skipping\n");
@@ -209,7 +211,7 @@ static int vivo_read_header(AVFormatContext *s)
                 value_used = 1;
             } else if (!strcmp(key, "FPS")) {
                 double d;
-                if (av_sscanf(value, "%f", &d) != 1)
+                if (av_sscanf(value, "%lf", &d) != 1)
                     return AVERROR_INVALIDDATA;
 
                 value_used = 1;

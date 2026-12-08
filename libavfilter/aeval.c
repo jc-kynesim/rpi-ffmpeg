@@ -77,7 +77,7 @@ typedef struct EvalContext {
 static double val(void *priv, double ch)
 {
     EvalContext *eval = priv;
-    return eval->channel_values[FFMIN((int)ch, eval->nb_in_channels-1)];
+    return eval->channel_values[FFMIN((unsigned)(int)ch, eval->nb_in_channels-1)];
 }
 
 static double (* const aeval_func1[])(void *, double) = { val, NULL };
@@ -114,9 +114,10 @@ static int parse_channel_expressions(AVFilterContext *ctx,
     if (!args1)
         return AVERROR(ENOMEM);
 
-    if (!eval->exprs) {
+    if (!eval->exprs || !*eval->exprs) {
         av_log(ctx, AV_LOG_ERROR, "Channels expressions list is empty\n");
-        return AVERROR(EINVAL);
+        ret = AVERROR(EINVAL);
+        goto end;
     }
 
     if (!strcmp(ctx->filter->name, "aeval")) {

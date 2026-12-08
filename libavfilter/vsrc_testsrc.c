@@ -257,8 +257,13 @@ static int color_config_props(AVFilterLink *inlink)
     TestSourceContext *test = ctx->priv;
     int ret;
 
-    ff_draw_init2(&test->draw, inlink->format, inlink->colorspace,
-                  inlink->color_range, 0);
+    ret = ff_draw_init2(&test->draw, inlink->format, inlink->colorspace,
+                        inlink->color_range, 0);
+    if (ret < 0) {
+        av_log(ctx, AV_LOG_ERROR, "Failed to initialize FFDrawContext\n");
+        return ret;
+    }
+
     ff_draw_color(&test->draw, &test->color, test->color_rgba);
 
     if (av_image_check_size(test->w, test->h, 0, ctx) < 0)
@@ -2071,8 +2076,8 @@ static int zoneplate_fill_slice_##name(AVFilterContext *ctx,       \
     const int ky = test->ky, kx = test->kx, kxy = test->kxy;       \
     const int lut_mask = (1 << test->lut_precision) - 1;           \
     const int nkt2t = kt2 * t * t, nktt = kt * t;                  \
-    const int start = (h *  job   ) / nb_jobs;                     \
-    const int end   = (h * (job+1)) / nb_jobs;                     \
+    const int start = ff_slice_pos(h, job, nb_jobs);               \
+    const int end   = ff_slice_pos(h, job + 1, nb_jobs);           \
     const ptrdiff_t ylinesize = frame->linesize[0] / sizeof(type); \
     const ptrdiff_t ulinesize = frame->linesize[1] / sizeof(type); \
     const ptrdiff_t vlinesize = frame->linesize[2] / sizeof(type); \

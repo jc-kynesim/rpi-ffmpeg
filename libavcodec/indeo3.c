@@ -595,6 +595,11 @@ static int decode_cell(Indeo3DecodeContext *ctx, AVCodecContext *avctx,
     const vqEntry *delta[2];
     const uint8_t *data_start = data_ptr;
 
+    if (data_ptr >= last_ptr) {
+        av_log(avctx, AV_LOG_ERROR, "attempt to read past end of buffer\n");
+        return AVERROR_INVALIDDATA;
+    }
+
     /* get coding mode and VQ table index from the VQ descriptor byte */
     code     = *data_ptr++;
     mode     = code >> 4;
@@ -691,9 +696,11 @@ static int decode_cell(Indeo3DecodeContext *ctx, AVCodecContext *avctx,
             }
 
             zoom_fac = mode == 10;
-            error = decode_cell_data(ctx, cell, block, ref_block, plane->pitch,
-                                     zoom_fac, 1, mode, delta, swap_quads,
-                                     &data_ptr, last_ptr);
+            av_assert2(!ref_block);
+            error = decode_cell_data(ctx, cell, block,
+                                     block /* dummy to avoid UB pointer arithmetic */,
+                                     plane->pitch, zoom_fac, 1, mode, delta,
+                                     swap_quads, &data_ptr, last_ptr);
         }
         break;
     default:

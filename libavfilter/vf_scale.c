@@ -281,7 +281,7 @@ static int check_exprs(AVFilterContext *ctx)
 static int scale_parse_expr(AVFilterContext *ctx, char *str_expr, AVExpr **pexpr_ptr, const char *var, const char *args)
 {
     ScaleContext *scale = ctx->priv;
-    int ret, is_inited = 0;
+    int ret, is_inited = 0, old_uses_ref = scale->uses_ref;
     char *old_str_expr = NULL;
     AVExpr *old_pexpr = NULL;
 
@@ -309,6 +309,12 @@ static int scale_parse_expr(AVFilterContext *ctx, char *str_expr, AVExpr **pexpr
     if (ret < 0)
         goto revert;
 
+    if (is_inited && scale->uses_ref && ctx->nb_inputs == 1) {
+        av_log(ctx, AV_LOG_ERROR, "Expressions with ref variables need the ref input, a command cannot add it.\n");
+        ret = AVERROR(EINVAL);
+        goto revert;
+    }
+
     if (is_inited && (ret = config_props(ctx->outputs[0])) < 0)
         goto revert;
 
@@ -319,6 +325,7 @@ static int scale_parse_expr(AVFilterContext *ctx, char *str_expr, AVExpr **pexpr
     return 0;
 
 revert:
+    scale->uses_ref = old_uses_ref;
     av_expr_free(*pexpr_ptr);
     *pexpr_ptr = NULL;
     if (old_str_expr) {
@@ -875,6 +882,12 @@ static void frame_offset(AVFrame *frame, int dir, int is_pal)
     }
 }
 
+static int bottom_field_fits(const AVFrame *frame)
+{
+    const int vsub = av_pix_fmt_desc_get(frame->format)->log2_chroma_h;
+    return 2 * AV_CEIL_RSHIFT(frame->height / 2, vsub) <= AV_CEIL_RSHIFT(frame->height, vsub);
+}
+
 static int scale_field(ScaleContext *scale, AVFrame *dst, AVFrame *src,
                        int field)
 {
@@ -1043,7 +1056,11 @@ scale:
 
     if (scale->interlaced>0 || (scale->interlaced<0 &&
         (in->flags & AV_FRAME_FLAG_INTERLACED))) {
-        ret = scale_field(scale, out, in, 0);
+        if (!bottom_field_fits(in) || !bottom_field_fits(out)) {
+            av_log(ctx, AV_LOG_ERROR, "The bottom field has fewer chroma rows than its height requires\n");
+            ret = AVERROR(EINVAL);
+        } else
+            ret = scale_field(scale, out, in, 0);
         if (ret >= 0)
             ret = scale_field(scale, out, in, 1);
     } else {
@@ -1335,6 +1352,7 @@ const AVFilter ff_vf_scale = {
     .activate        = activate,
     .process_command = process_command,
     .flags           = AVFILTER_FLAG_DYNAMIC_INPUTS,
+    .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 };
 
 static const AVClass *scale2ref_child_class_iterate(void **iter)
@@ -1402,4 +1420,5 @@ const AVFilter ff_vf_scale2ref = {
     FILTER_OUTPUTS(avfilter_vf_scale2ref_outputs),
     FILTER_QUERY_FUNC(query_formats),
     .process_command = process_command,
+    .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 };

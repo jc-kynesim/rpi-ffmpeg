@@ -31,6 +31,7 @@
 #include "libavutil/mathematics.h"
 #include "libavutil/mem_internal.h"
 #include "libavutil/bswap.h"
+#include "libavutil/imgutils.h"
 #include "libavutil/pixdesc.h"
 #include "libavutil/avassert.h"
 #include "libavutil/avconfig.h"
@@ -635,7 +636,7 @@ static void packed16togbra16(const uint8_t *src, int srcStride,
                     dst[0][x] = av_bswap16(av_bswap16(*src_line++) >> shift);
                     dst[1][x] = av_bswap16(av_bswap16(*src_line++) >> shift);
                     dst[2][x] = av_bswap16(av_bswap16(*src_line++) >> shift);
-                    dst[3][x] = 0xFFFF;
+                    dst[3][x] = av_bswap16(0xFFFF >> shift);
                 }
             } else if (src_alpha) {
                 for (x = 0; x < width; x++) {
@@ -665,7 +666,7 @@ static void packed16togbra16(const uint8_t *src, int srcStride,
                     dst[0][x] = av_bswap16(*src_line++ >> shift);
                     dst[1][x] = av_bswap16(*src_line++ >> shift);
                     dst[2][x] = av_bswap16(*src_line++ >> shift);
-                    dst[3][x] = 0xFFFF;
+                    dst[3][x] = av_bswap16(0xFFFF >> shift);
                 }
             } else if (src_alpha) {
                 for (x = 0; x < width; x++) {
@@ -695,7 +696,7 @@ static void packed16togbra16(const uint8_t *src, int srcStride,
                     dst[0][x] = av_bswap16(*src_line++) >> shift;
                     dst[1][x] = av_bswap16(*src_line++) >> shift;
                     dst[2][x] = av_bswap16(*src_line++) >> shift;
-                    dst[3][x] = 0xFFFF;
+                    dst[3][x] = 0xFFFF >> shift;
                 }
             } else if (src_alpha) {
                 for (x = 0; x < width; x++) {
@@ -725,7 +726,7 @@ static void packed16togbra16(const uint8_t *src, int srcStride,
                     dst[0][x] = *src_line++ >> shift;
                     dst[1][x] = *src_line++ >> shift;
                     dst[2][x] = *src_line++ >> shift;
-                    dst[3][x] = 0xFFFF;
+                    dst[3][x] = 0xFFFF >> shift;
                 }
             } else if (src_alpha) {
                 for (x = 0; x < width; x++) {
@@ -1623,6 +1624,13 @@ static rgbConvFn findRgbConvFn(SwsContext *c)
     return conv;
 }
 
+static inline void rgb_pixel_to_alt32(rgbConvFn conv, const uint8_t *src, uint8_t *dst, int src_bpp)
+{
+    uint32_t pix32;
+    conv(src, (uint8_t *)&pix32, src_bpp);
+    AV_WL32(dst, AV_RL32(&pix32) << 8 | 0xFF);
+}
+
 /* {RGB,BGR}{15,16,24,32,32_1} -> {RGB,BGR}{15,16,24,32} */
 static int rgbToRgbWrapper(SwsContext *c, const uint8_t *src[], int srcStride[],
                            int srcSliceY, int srcSliceH, uint8_t *dst[],
@@ -1645,6 +1653,7 @@ static int rgbToRgbWrapper(SwsContext *c, const uint8_t *src[], int srcStride[],
               uint8_t *dstPtr = dst[0];
         int src_bswap = IS_NOT_NE(c->srcFormatBpp, desc_src);
         int dst_bswap = IS_NOT_NE(c->dstFormatBpp, desc_dst);
+        int row_ending_plane = -1;
 
         if ((srcFormat == AV_PIX_FMT_RGB32_1 || srcFormat == AV_PIX_FMT_BGR32_1) &&
             !isRGBA32(dstFormat))
@@ -1657,23 +1666,35 @@ static int rgbToRgbWrapper(SwsContext *c, const uint8_t *src[], int srcStride[],
             for (i = 0; i < srcSliceH; i++)
                 dstPtr[dstStride[0] * (srcSliceY + i)] = 255;
             dstPtr += ALT32_CORR;
+            row_ending_plane = dstStride[0] > 0 ? c->srcH - 1 : 0;
         }
 
         if (dstStride[0] * srcBpp == srcStride[0] * dstBpp && srcStride[0] > 0 &&
-            !(srcStride[0] % srcBpp) && !dst_bswap && !src_bswap)
-            conv(srcPtr, dstPtr + dstStride[0] * srcSliceY,
-                 (srcSliceH - 1) * srcStride[0] + c->srcW * srcBpp);
-        else {
+            !(srcStride[0] % srcBpp) && !dst_bswap && !src_bswap) {
+            const int last_row = srcSliceY + srcSliceH - 1;
+            const int src_size = (srcSliceH - 1) * srcStride[0] + c->srcW * srcBpp;
+            const int cut      = last_row == row_ending_plane ? srcBpp : 0;
+
+            conv(srcPtr, dstPtr + dstStride[0] * srcSliceY, src_size - cut);
+            if (cut)
+                rgb_pixel_to_alt32(conv, srcPtr + src_size - cut,
+                                   dstPtr + dstStride[0] * last_row + (c->srcW - 1) * 4 - ALT32_CORR, srcBpp);
+        } else {
             int i, j;
             dstPtr += dstStride[0] * srcSliceY;
 
             for (i = 0; i < srcSliceH; i++) {
+                const uint8_t *row = srcPtr;
+                const int conv_w   = c->srcW - (srcSliceY + i == row_ending_plane);
+
                 if(src_bswap) {
                     for(j=0; j<c->srcW; j++)
                         ((uint16_t*)c->formatConvBuffer)[j] = av_bswap16(((uint16_t*)srcPtr)[j]);
-                    conv(c->formatConvBuffer, dstPtr, c->srcW * srcBpp);
-                }else
-                    conv(srcPtr, dstPtr, c->srcW * srcBpp);
+                    row = c->formatConvBuffer;
+                }
+                conv(row, dstPtr, conv_w * srcBpp);
+                if (conv_w < c->srcW)
+                    rgb_pixel_to_alt32(conv, row + conv_w * srcBpp, dstPtr + conv_w * 4 - ALT32_CORR, srcBpp);
                 if(dst_bswap)
                     for(j=0; j<c->srcW; j++)
                         ((uint16_t*)dstPtr)[j] = av_bswap16(((uint16_t*)dstPtr)[j]);
@@ -1848,26 +1869,9 @@ static int packedCopyWrapper(SwsContext *c, const uint8_t *src[],
                              int srcStride[], int srcSliceY, int srcSliceH,
                              uint8_t *dst[], int dstStride[])
 {
-    if (dstStride[0] == srcStride[0] && srcStride[0] > 0)
-        memcpy(dst[0] + dstStride[0] * srcSliceY, src[0], srcSliceH * dstStride[0]);
-    else {
-        int i;
-        const uint8_t *srcPtr = src[0];
-        uint8_t *dstPtr = dst[0] + dstStride[0] * srcSliceY;
-        int length = 0;
-
-        /* universal length finder */
-        while (length + c->srcW <= FFABS(dstStride[0]) &&
-               length + c->srcW <= FFABS(srcStride[0]))
-            length += c->srcW;
-        av_assert1(length != 0);
-
-        for (i = 0; i < srcSliceH; i++) {
-            memcpy(dstPtr, srcPtr, length);
-            srcPtr += srcStride[0];
-            dstPtr += dstStride[0];
-        }
-    }
+    ff_copyPlane(src[0], srcStride[0], srcSliceY, srcSliceH,
+                 av_image_get_linesize(c->srcFormat, c->srcW, 0),
+                 dst[0], dstStride[0]);
     return srcSliceH;
 }
 
@@ -1945,10 +1949,12 @@ static int planarCopyWrapper(SwsContext *c, const uint8_t *src[],
         const uint8_t *srcPtr = src[plane];
         uint8_t *dstPtr = dst[plane] + dstStride[plane] * y;
         int shiftonly = plane == 1 || plane == 2 || (!c->srcRange && plane == 0);
+        if (plane == 1 && isSemiPlanarYUV(c->dstFormat))
+            length *= 2;
 
         // ignore palette for GRAY8
-        if (plane == 1 && !dst[2]) continue;
-        if (!src[plane] || (plane == 1 && !src[2])) {
+        if (plane == 1 && desc_dst->nb_components < 3) continue;
+        if (!src[plane] || (plane == 1 && desc_src->nb_components < 3)) {
             if (is16BPS(c->dstFormat) || isNBPS(c->dstFormat)) {
                 fillPlane16(dst[plane], dstStride[plane], length, height, y,
                         plane == 3, desc_dst->comp[plane].depth,
@@ -2085,6 +2091,8 @@ static int planarCopyWrapper(SwsContext *c, const uint8_t *src[],
             } else {
                 if (is16BPS(c->srcFormat) && is16BPS(c->dstFormat))
                     length *= 2;
+                else if (isFloat(c->srcFormat) && isFloat(c->dstFormat))
+                    length *= 4;
                 else if (desc_src->comp[0].depth == 1)
                     length >>= 3; // monowhite/black
                 for (i = 0; i < height; i++) {

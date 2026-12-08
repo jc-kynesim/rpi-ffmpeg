@@ -993,6 +993,10 @@ av_cold int ff_mpv_encode_init(AVCodecContext *avctx)
     /* precompute matrix */
     /* for mjpeg, we do include qscale in the matrix */
     if (s->out_format != FMT_MJPEG) {
+        ret = ff_check_codec_matrices(avctx, FF_MATRIX_TYPE_INTRA | FF_MATRIX_TYPE_INTER, 1, 255);
+        if (ret < 0)
+            return ret;
+
         ff_convert_matrix(s, s->q_intra_matrix, s->q_intra_matrix16,
                           s->intra_matrix, s->intra_quant_bias, avctx->qmin,
                           31, 1);
@@ -1620,6 +1624,12 @@ static int set_bframe_chain_length(MpegEncContext *s)
 
         emms_c();
 
+        if (s->codec_id == AV_CODEC_ID_MPEG4)
+            while (b_frames &&
+                   s->input_picture[b_frames]->f->pts * s->avctx->time_base.num -
+                   s->last_non_b_time > UINT16_MAX)
+                b_frames--;
+
         for (int i = b_frames - 1; i >= 0; i--) {
             int type = s->input_picture[i]->f->pict_type;
             if (type && type != AV_PICTURE_TYPE_B)
@@ -1849,7 +1859,7 @@ vbv_retry:
             pkt->size = avctx->internal->byte_buffer_size;
         }
         if (ret < 0)
-            return -1;
+            return ret;
 
         frame_end(s);
 
@@ -3613,7 +3623,9 @@ static int encode_picture(MpegEncContext *s, const AVPacket *pkt)
     if (s->avctx->flags & AV_CODEC_FLAG_PASS2) {
         if (estimate_qp(s,1) < 0)
             return -1;
-        ff_get_2pass_fcode(s);
+        ret = ff_get_2pass_fcode(s);
+        if (ret < 0)
+            return ret;
     } else if (!(s->avctx->flags & AV_CODEC_FLAG_QSCALE)) {
         if(s->pict_type==AV_PICTURE_TYPE_B)
             s->lambda= s->last_lambda_for[s->pict_type];
@@ -3754,6 +3766,10 @@ static int encode_picture(MpegEncContext *s, const AVPacket *pkt)
     if (s->out_format == FMT_MJPEG) {
         const uint16_t *  luma_matrix = ff_mpeg1_default_intra_matrix;
         const uint16_t *chroma_matrix = ff_mpeg1_default_intra_matrix;
+
+        ret = ff_check_codec_matrices(s->avctx, FF_MATRIX_TYPE_INTRA | FF_MATRIX_TYPE_CHROMA_INTRA, (7 + s->qscale) / s->qscale, 65535);
+        if (ret < 0)
+            return ret;
 
         if (s->avctx->intra_matrix) {
             chroma_matrix =

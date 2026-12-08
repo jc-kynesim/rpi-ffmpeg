@@ -225,7 +225,7 @@ static int parse_mapping(AVFilterContext *ctx, const char *map)
         new_map[new_nb_map++] = n;
     }
 
-    if (!new_nb_map) {
+    if (!new_nb_map || new_nb_map > ctx->nb_outputs) {
         av_log(ctx, AV_LOG_ERROR, "invalid mapping\n");
         av_free(new_map);
         return AVERROR(EINVAL);
@@ -327,6 +327,7 @@ const AVFilter ff_vf_streamselect = {
     .priv_size       = sizeof(StreamSelectContext),
     .priv_class      = &streamselect_class,
     .flags           = AVFILTER_FLAG_DYNAMIC_INPUTS | AVFILTER_FLAG_DYNAMIC_OUTPUTS,
+    .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 };
 
 const AVFilter ff_af_astreamselect = {

@@ -51,7 +51,7 @@ static int dvb_encode_rle2(uint8_t **pq, int buf_size,
 
     for(y = 0; y < h; y++) {
         // Worst case line is 3 bits per value + 4 bytes overhead
-        if (buf_size * 8 < w * 3 + 32)
+        if (buf_size * 8LL < w * 3 + 32)
             return AVERROR_BUFFER_TOO_SMALL;
         line_begin = q;
         *q++ = 0x10;
@@ -146,7 +146,7 @@ static int dvb_encode_rle4(uint8_t **pq, int buf_size,
 
     for(y = 0; y < h; y++) {
         // Worst case line is 6 bits per value, + 4 bytes overhead
-        if (buf_size * 8 < w * 6 + 32)
+        if (buf_size * 8LL < w * 6 + 32)
             return AVERROR_BUFFER_TOO_SMALL;
         line_begin = q;
         *q++ = 0x11;
@@ -218,8 +218,8 @@ static int dvb_encode_rle8(uint8_t **pq, int buf_size,
     q = *pq;
 
     for (y = 0; y < h; y++) {
-        // Worst case line is 12 bits per value, + 3 bytes overhead
-        if (buf_size * 8 < w * 12 + 24)
+        // Worst case line is 12 bits per value, + 4 bytes overhead
+        if (buf_size * 8LL < w * 12 + 32)
             return AVERROR_BUFFER_TOO_SMALL;
         line_begin = q;
         *q++ = 0x12;
@@ -258,7 +258,8 @@ static int dvb_encode_rle8(uint8_t **pq, int buf_size,
             x += len;
         }
         /* end of line */
-        // 00000000 end of 8-bit/pixel_code_string
+        // 00000000 00000000 end of 8-bit/pixel_code_string
+        *q++ = 0x00;
         *q++ = 0x00;
         *q++ = 0xf0;
         bitmap += linesize;
@@ -283,6 +284,10 @@ static int dvbsub_encode(AVCodecContext *avctx, uint8_t *outbuf, int buf_size,
 
     if (h->num_rects && !h->rects)
         return AVERROR(EINVAL);
+
+    for (i = 0; i < h->num_rects; i++)
+        if (h->rects[i]->w > 0xFFFF || h->rects[i]->h > 0xFFFF)
+            return AVERROR(EINVAL);
 
     if (avctx->width > 0 && avctx->height > 0) {
         if (buf_size < 11)
@@ -326,24 +331,23 @@ static int dvbsub_encode(AVCodecContext *avctx, uint8_t *outbuf, int buf_size,
 
     if (h->num_rects) {
         for (clut_id = 0; clut_id < h->num_rects; clut_id++) {
-            if (buf_size < 6 + h->rects[clut_id]->nb_colors * 6)
-                return AVERROR_BUFFER_TOO_SMALL;
-
             /* CLUT segment */
 
-            if (h->rects[clut_id]->nb_colors <= 4) {
+            if (h->rects[clut_id]->nb_colors <= 4U) {
                 /* 2 bpp, some decoders do not support it correctly */
                 bpp_index = 0;
-            } else if (h->rects[clut_id]->nb_colors <= 16) {
+            } else if (h->rects[clut_id]->nb_colors <= 16U) {
                 /* 4 bpp, standard encoding */
                 bpp_index = 1;
-            } else if (h->rects[clut_id]->nb_colors <= 256) {
+            } else if (h->rects[clut_id]->nb_colors <= 256U) {
                 /* 8 bpp, standard encoding */
                 bpp_index = 2;
             } else {
                 return AVERROR(EINVAL);
             }
 
+            if (buf_size < 8 + h->rects[clut_id]->nb_colors * 6)
+                return AVERROR_BUFFER_TOO_SMALL;
 
             /* CLUT segment */
             *q++ = 0x0f; /* sync byte */
@@ -373,7 +377,7 @@ static int dvbsub_encode(AVCodecContext *avctx, uint8_t *outbuf, int buf_size,
             }
 
             bytestream_put_be16(&pseg_len, q - pseg_len - 2);
-            buf_size -= 6 + h->rects[clut_id]->nb_colors * 6;
+            buf_size -= 8 + h->rects[clut_id]->nb_colors * 6;
         }
 
         if (buf_size < h->num_rects * 22)

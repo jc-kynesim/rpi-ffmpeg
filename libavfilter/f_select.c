@@ -421,7 +421,8 @@ FF_ENABLE_DEPRECATION_WARNINGS
     } else if (isnan(res) || res < 0) {
         select->select_out = 0; /* first output */
     } else {
-        select->select_out = FFMIN(ceilf(res)-1, select->nb_outputs-1); /* other outputs */
+        unsigned u = ceil(FFMIN(res, select->nb_outputs));
+        select->select_out = FFMIN(u-1, select->nb_outputs-1); /* other outputs */
     }
 
     av_log(inlink->dst, AV_LOG_DEBUG, " -> select:%f select_out:%d\n", res, select->select_out);
@@ -443,7 +444,13 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *frame)
 {
     AVFilterContext *ctx = inlink->dst;
     SelectContext *select = ctx->priv;
+    int ret;
 
+    if (select->do_scene_detect &&
+        (ret = ff_inlink_check_frame_params(inlink, frame, 0)) < 0) {
+        av_frame_free(&frame);
+        return ret;
+    }
     select_frame(ctx, frame);
     if (select->select)
         return ff_filter_frame(ctx->outputs[select->select_out], frame);
@@ -566,5 +573,6 @@ const AVFilter ff_vf_select = {
     FILTER_INPUTS(avfilter_vf_select_inputs),
     FILTER_QUERY_FUNC(query_formats),
     .flags         = AVFILTER_FLAG_DYNAMIC_OUTPUTS | AVFILTER_FLAG_METADATA_ONLY,
+    .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 };
 #endif /* CONFIG_SELECT_FILTER */

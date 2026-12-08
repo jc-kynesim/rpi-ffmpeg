@@ -2065,8 +2065,15 @@ static int opt_copy_elem(void *logctx, enum AVOptionType type,
         *ddictp = NULL;
         return av_dict_copy(ddictp, sdict, 0);
     } else if (type == AV_OPT_TYPE_CHLAYOUT) {
-        if (dst != src)
+        const AVChannelLayout *slayout = (const AVChannelLayout *)src;
+        AVChannelLayout *dlayout = (AVChannelLayout *)dst;
+        if (dlayout != slayout) {
+            if (dlayout->order == AV_CHANNEL_ORDER_CUSTOM &&
+                slayout->order == AV_CHANNEL_ORDER_CUSTOM &&
+                dlayout->u.map == slayout->u.map)
+                dlayout->u.map = NULL;
             return av_channel_layout_copy(dst, src);
+        }
     } else if (opt_is_pod(type)) {
         size_t size = opt_elem_size[type];
         memcpy(dst, src, size);
@@ -2605,13 +2612,15 @@ int av_opt_is_set_to_default(void *obj, const AVOption *o)
         return !strcmp(str, o->default_val.str);
     case AV_OPT_TYPE_DOUBLE:
         d = *(double *)dst;
-        return o->default_val.dbl == d;
+        return o->default_val.dbl == d || isnan(d) && isnan(o->default_val.dbl);
     case AV_OPT_TYPE_FLOAT:
         d = *(float *)dst;
-        return (float)o->default_val.dbl == d;
-    case AV_OPT_TYPE_RATIONAL:
+        return (float)o->default_val.dbl == d || isnan(d) && isnan(o->default_val.dbl);
+    case AV_OPT_TYPE_RATIONAL: {
+        AVRational v = *(AVRational *) dst;
         q = av_d2q(o->default_val.dbl, INT_MAX);
-        return !av_cmp_q(*(AVRational*)dst, q);
+        return !av_cmp_q(v, q) || (!q.den && !v.den);
+    }
     case AV_OPT_TYPE_BINARY: {
         struct {
             uint8_t *data;

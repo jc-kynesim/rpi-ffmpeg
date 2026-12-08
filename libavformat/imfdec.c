@@ -77,6 +77,7 @@
 
 #define AVRATIONAL_FORMAT "%d/%d"
 #define AVRATIONAL_ARG(rational) rational.num, rational.den
+#define MAX_RESOURCES FFMIN(1 << 20, INT_MAX / (int)sizeof(IMFVirtualTrackResourcePlaybackCtx))
 
 /**
  * IMF Asset locator
@@ -125,6 +126,7 @@ typedef struct IMFContext {
     IMFAssetLocatorMap asset_locator_map;
     uint32_t track_count;
     IMFVirtualTrackPlaybackCtx **tracks;
+    uint32_t total_resource_count;
 } IMFContext;
 
 static int imf_uri_is_url(const char *string)
@@ -227,7 +229,7 @@ static int parse_imf_asset_map_from_xml_dom(AVFormatContext *s,
     asset_map->assets = tmp;
 
     asset_element = xmlFirstElementChild(node);
-    while (asset_element) {
+    for (; asset_element; asset_element = xmlNextElementSibling(asset_element)) {
         if (av_strcasecmp(asset_element->name, "Asset") != 0)
             continue;
 
@@ -255,7 +257,20 @@ static int parse_imf_asset_map_from_xml_dom(AVFormatContext *s,
             return AVERROR_INVALIDDATA;
         }
 
-        uri = xmlNodeGetContent(ff_imf_xml_get_child_element_by_name(node, "Path"));
+        xmlNodePtr path_node = ff_imf_xml_get_child_element_by_name(node, "Path");
+        if (!path_node) {
+            av_log(s, AV_LOG_ERROR, "Unable to parse asset map XML - missing Path element in Chunk\n");
+            ret = AVERROR_INVALIDDATA;
+            break;
+        }
+        uri = xmlNodeGetContent(path_node);
+        if (!uri || !uri[0]) {
+            av_log(s, AV_LOG_ERROR, "Unable to parse asset map XML - empty Path element in Chunk\n");
+            xmlFree(uri);
+            ret = AVERROR_INVALIDDATA;
+            break;
+        }
+
         if (!imf_uri_is_url(uri) && !imf_uri_is_unix_abs_path(uri) && !imf_uri_is_dos_abs_path(uri))
             asset->absolute_uri = av_append_path_component(base_url, uri);
         else
@@ -267,7 +282,6 @@ static int parse_imf_asset_map_from_xml_dom(AVFormatContext *s,
         av_log(s, AV_LOG_DEBUG, "Found asset absolute URI: %s\n", asset->absolute_uri);
 
         asset_map->asset_count++;
-        asset_element = xmlNextElementSibling(asset_element);
     }
 
     return ret;
@@ -453,6 +467,7 @@ static int open_track_file_resource(AVFormatContext *s,
 {
     IMFContext *c = s->priv_data;
     IMFAssetLocator *asset_locator;
+    AVRational duration;
     void *tmp;
 
     asset_locator = find_asset_map_locator(&c->asset_locator_map, track_file_resource->track_file_uuid);
@@ -468,10 +483,10 @@ static int open_track_file_resource(AVFormatContext *s,
            AV_UUID_ARG(asset_locator->uuid),
            asset_locator->absolute_uri);
 
-    if (track->resource_count > INT32_MAX - track_file_resource->base.repeat_count
-        || (track->resource_count + track_file_resource->base.repeat_count)
-            > INT_MAX / sizeof(IMFVirtualTrackResourcePlaybackCtx))
+    if (track_file_resource->base.repeat_count
+            > MAX_RESOURCES - c->total_resource_count)
         return AVERROR(ENOMEM);
+    c->total_resource_count += track_file_resource->base.repeat_count;
     tmp = av_fast_realloc(track->resources,
                           &track->resources_alloc_sz,
                           (track->resource_count + track_file_resource->base.repeat_count)
@@ -479,6 +494,10 @@ static int open_track_file_resource(AVFormatContext *s,
     if (!tmp)
         return AVERROR(ENOMEM);
     track->resources = tmp;
+
+    av_reduce(&duration.num, &duration.den,
+              track_file_resource->base.duration * (int64_t)track_file_resource->base.edit_rate.den,
+              track_file_resource->base.edit_rate.num, INT_MAX);
 
     for (uint32_t i = 0; i < track_file_resource->base.repeat_count; i++) {
         IMFVirtualTrackResourcePlaybackCtx vt_ctx;
@@ -490,10 +509,7 @@ static int open_track_file_resource(AVFormatContext *s,
         vt_ctx.ts_offset = av_sub_q(vt_ctx.start_time,
                                     av_div_q(av_make_q((int)track_file_resource->base.entry_point, 1),
                                              track_file_resource->base.edit_rate));
-        vt_ctx.end_time = av_add_q(track->duration,
-                                   av_make_q((int)track_file_resource->base.duration
-                                                 * track_file_resource->base.edit_rate.den,
-                                             track_file_resource->base.edit_rate.num));
+        vt_ctx.end_time = av_add_q(track->duration, duration);
         track->resources[track->resource_count++] = vt_ctx;
         track->duration = vt_ctx.end_time;
     }
@@ -523,6 +539,12 @@ static int open_virtual_track(AVFormatContext *s,
     track->current_resource_index = -1;
     track->index = track_index;
     track->duration = av_make_q(0, 1);
+
+    if (!virtual_track->resource_count) {
+        av_log(s, AV_LOG_ERROR, "Virtual track has no resources\n");
+        ret = AVERROR_INVALIDDATA;
+        goto clean_up;
+    }
 
     for (uint32_t i = 0; i < virtual_track->resource_count; i++) {
         av_log(s,
@@ -923,16 +945,8 @@ static int imf_probe(const AVProbeData *p)
 
 static int coherent_ts(int64_t ts, AVRational in_tb, AVRational out_tb)
 {
-    int dst_num;
-    int dst_den;
-    int ret;
-
-    ret = av_reduce(&dst_num, &dst_den, ts * in_tb.num * out_tb.den,
-                    in_tb.den * out_tb.num, INT64_MAX);
-    if (!ret || dst_den != 1)
-        return 0;
-
-    return 1;
+    return av_rescale_q_rnd(ts, in_tb, out_tb, AV_ROUND_DOWN) ==
+           av_rescale_q_rnd(ts, in_tb, out_tb, AV_ROUND_UP);
 }
 
 static int imf_seek(AVFormatContext *s, int stream_index, int64_t min_ts,
@@ -973,9 +987,7 @@ static int imf_seek(AVFormatContext *s, int stream_index, int64_t min_ts,
                          st->time_base))
             av_log(s, AV_LOG_WARNING, "Seek position is not coherent across tracks\n");
 
-        dts = av_rescale(ts,
-                         st->time_base.den * c->cpl->edit_rate.den,
-                         st->time_base.num * c->cpl->edit_rate.num);
+        dts = av_rescale_q(ts, av_inv_q(c->cpl->edit_rate), st->time_base);
 
         av_log(s, AV_LOG_DEBUG, "Seeking to dts=%" PRId64 " on stream_index=%d\n",
                dts, i);

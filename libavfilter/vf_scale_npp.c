@@ -654,9 +654,11 @@ static int config_props(AVFilterLink *outlink)
     if ((ret = nppscale_eval_dimensions(ctx)) < 0)
         goto fail;
 
-    ff_scale_adjust_dimensions(inlink, &s->w, &s->h,
-                               s->force_original_aspect_ratio,
-                               s->force_divisible_by);
+    ret = ff_scale_adjust_dimensions(inlink, &s->w, &s->h,
+                                     s->force_original_aspect_ratio,
+                                     s->force_divisible_by);
+    if (ret < 0)
+        goto fail;
 
     if (s->w > INT_MAX || s->h > INT_MAX ||
         (s->h * inlink->w) > INT_MAX ||
@@ -1059,7 +1061,7 @@ const AVFilter ff_vf_scale_npp = {
 
     FILTER_SINGLE_PIXFMT(AV_PIX_FMT_CUDA),
 
-    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE,
+    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE | FF_FILTER_FLAG_DYNAMIC_FRAME_SIZE,
 };
 
 static const AVFilterPad nppscale2ref_inputs[] = {
@@ -1107,5 +1109,5 @@ const AVFilter ff_vf_scale2ref_npp = {
 
     FILTER_SINGLE_PIXFMT(AV_PIX_FMT_CUDA),
 
-    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE,
+    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE | FF_FILTER_FLAG_DYNAMIC_FRAME_SIZE,
 };

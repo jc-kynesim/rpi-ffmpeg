@@ -130,14 +130,25 @@ static int parse_playlist(URLContext *h, const char *url)
                                &info);
             bandwidth = atoi(info.bandwidth);
         } else if (av_strstart(line, "#EXT-X-TARGETDURATION:", &ptr)) {
-            s->target_duration = atoi(ptr) * AV_TIME_BASE;
+            int64_t t = strtoll(ptr, NULL, 10);
+            if (t < 0 || t >= INT64_MAX / AV_TIME_BASE) {
+                ret = AVERROR_INVALIDDATA;
+                goto fail;
+            }
+            s->target_duration = t * AV_TIME_BASE;
+            s->target_duration = FFMAX(s->target_duration, 0.001 * AV_TIME_BASE);
         } else if (av_strstart(line, "#EXT-X-MEDIA-SEQUENCE:", &ptr)) {
             s->start_seq_no = atoi(ptr);
         } else if (av_strstart(line, "#EXT-X-ENDLIST", &ptr)) {
             s->finished = 1;
         } else if (av_strstart(line, "#EXTINF:", &ptr)) {
+            double d = atof(ptr) * AV_TIME_BASE;
+            if (!(d >= 0 && d < INT64_MAX)) {
+                ret = AVERROR_INVALIDDATA;
+                goto fail;
+            }
             is_segment = 1;
-            duration = atof(ptr) * AV_TIME_BASE;
+            duration = FFMAX(d, 0.001 * AV_TIME_BASE);
         } else if (av_strstart(line, "#", NULL)) {
             continue;
         } else if (line[0]) {
@@ -212,6 +223,18 @@ static int hls_open(URLContext *h, const char *uri, int flags)
            "please report it.) To use the demuxer, simply use %s as url.\n",
            s->playlisturl);
 
+    if (!h->protocol_whitelist) {
+        const char *playlist_proto = avio_find_protocol_name(s->playlisturl);
+        h->protocol_whitelist =
+            av_strdup(playlist_proto && !strcmp(playlist_proto, "file") ?
+                      "file,crypto,data" :
+                      "http,https,tls,rtp,tcp,udp,crypto,httpproxy,data");
+        if (!h->protocol_whitelist) {
+            ret = AVERROR(ENOMEM);
+            goto fail;
+        }
+    }
+
     if ((ret = parse_playlist(h, s->playlisturl)) < 0)
         goto fail;
 
@@ -233,6 +256,10 @@ static int hls_open(URLContext *h, const char *uri, int flags)
         av_log(h, AV_LOG_WARNING, "Empty playlist\n");
         ret = AVERROR(EIO);
         goto fail;
+    }
+    if (!s->target_duration) {
+        av_log(h, AV_LOG_WARNING, "Missing #EXT-X-TARGETDURATION\n");
+        s->target_duration = s->segments[s->n_segments - 1]->duration;
     }
     s->cur_seq_no = s->start_seq_no;
     if (!s->finished && s->n_segments >= 3)
