@@ -2103,6 +2103,8 @@ AVFilter ff_vf_deinterlace_v4l2m2m = {
     FILTER_SINGLE_PIXFMT(AV_PIX_FMT_DRM_PRIME),
     .priv_class     = &deinterlace_v4l2m2m_class,
     .activate       = deint_v4l2m2m_activate,
+    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE |
+        FF_FILTER_FLAG_DYNAMIC_FRAME_SIZE,
 };
 
 AVFilter ff_vf_scale_v4l2m2m = {
@@ -2116,5 +2118,7 @@ AVFilter ff_vf_scale_v4l2m2m = {
     FILTER_SINGLE_PIXFMT(AV_PIX_FMT_DRM_PRIME),
     .priv_class     = &scale_v4l2m2m_class,
     .activate       = deint_v4l2m2m_activate,
+    .flags_internal = FF_FILTER_FLAG_HWFRAME_AWARE |
+        FF_FILTER_FLAG_DYNAMIC_FRAME_SIZE,
 };
 
