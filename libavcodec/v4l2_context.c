@@ -29,6 +29,7 @@
 #include <poll.h>
 #include "libavutil/mem.h"
 #include "libavutil/avassert.h"
+#include "libavutil/imgutils.h"
 #include "libavutil/pixdesc.h"
 #include "libavcodec/avcodec.h"
 #include "decode.h"
@@ -309,6 +310,45 @@ static int get_default_selection(V4L2Context * const ctx, struct v4l2_rect *r)
     return 0;
 }
 
+/*
+ * Ask for decoded lines aligned to stride_align bytes. The driver may give
+ * more or ignore it; the stride it returns is the one used. GPUs that import
+ * the planes of NV12 or P010 as separate images (R8 + GR88, as Firefox, mpv
+ * and GNOME's compositor do) need more than many decoders give: Mali v7 and
+ * later need 64 bytes. Returns 1 if bytesperline was set.
+ */
+static int v4l2_align_capture_stride(V4L2Context * const ctx)
+{
+    const V4L2m2mContext * const s = ctx_to_m2mctx(ctx);
+    const unsigned int align = s->stride_align;
+    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(ctx->av_pix_fmt);
+    int linesize[4];
+    unsigned int width, n, i;
+
+    if (!align || V4L2_TYPE_IS_OUTPUT(ctx->type) || ctx->av_codec_id != AV_CODEC_ID_RAWVIDEO || !desc)
+        return 0;
+
+    width = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ? ctx->format.fmt.pix_mp.width : ctx->format.fmt.pix.width;
+    if (!width || av_image_fill_linesizes(linesize, ctx->av_pix_fmt, width) < 0)
+        return 0;
+
+    if (!V4L2_TYPE_IS_MULTIPLANAR(ctx->type) || ctx->format.fmt.pix_mp.num_planes <= 1) {
+        /* one buffer: the chroma lines of 3-plane formats are luma / 2 */
+        unsigned int a = av_pix_fmt_count_planes(ctx->av_pix_fmt) > 2 ? align << desc->log2_chroma_w : align;
+        unsigned int bpl = (linesize[0] + a - 1) / a * a;
+        if (V4L2_TYPE_IS_MULTIPLANAR(ctx->type))
+            ctx->format.fmt.pix_mp.plane_fmt[0].bytesperline = bpl;
+        else
+            ctx->format.fmt.pix.bytesperline = bpl;
+        return 1;
+    }
+
+    n = FFMIN(ctx->format.fmt.pix_mp.num_planes, 4);
+    for (i = 0; i < n; i++)
+        ctx->format.fmt.pix_mp.plane_fmt[i].bytesperline = (linesize[i] + align - 1) / align * align;
+    return 1;
+}
+
 static int do_source_change(V4L2m2mContext * const s)
 {
     AVCodecContext *const avctx = s->avctx;
@@ -384,6 +424,12 @@ static int do_source_change(V4L2m2mContext * const s)
             ff_v4l2_format_v4l2_to_avfmt(ff_v4l2_get_format_pixelformat(&s->capture.format), AV_CODEC_ID_RAWVIDEO);
         avctx->pix_fmt = s->output_drm ? AV_PIX_FMT_DRM_PRIME : s->capture.av_pix_fmt;
         avctx->sw_pix_fmt = s->capture.av_pix_fmt;
+
+        /* The buffers are released: the stride can be asked for again. */
+        if (v4l2_align_capture_stride(&s->capture) &&
+            ioctl(s->fd, VIDIOC_S_FMT, &s->capture.format))
+            av_log(avctx, AV_LOG_WARNING, "capture S_FMT with aligned stride failed: %s\n",
+                   av_err2str(AVERROR(errno)));
     }
 
     ret = ff_v4l2_context_set_status(&s->capture, VIDIOC_STREAMON);
@@ -1157,6 +1203,7 @@ int ff_v4l2_context_set_format(V4L2Context* ctx)
 {
     int ret;
 
+    v4l2_align_capture_stride(ctx);
     ret = ioctl(ctx_to_m2mctx(ctx)->fd, VIDIOC_S_FMT, &ctx->format);
     if (ret != 0)
         return ret;

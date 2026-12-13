@@ -1456,6 +1456,8 @@ static const AVOption options[] = {
         OFFSET(num_capture_buffers), AV_OPT_TYPE_INT, {.i64 = 20}, 2, INT_MAX, FLAGS },
     { "pixel_format", "Pixel format to be used by the decoder", OFFSET(pix_fmt), AV_OPT_TYPE_PIXEL_FMT, {.i64 = AV_PIX_FMT_NONE}, AV_PIX_FMT_NONE, AV_PIX_FMT_NB, FLAGS },
     { "dmabuf_alloc", "Dmabuf alloc method", OFFSET(dmabuf_alloc), AV_OPT_TYPE_STRING, {.str = NULL}, 0, 0, FLAGS },
+    { "stride_align", "Ask the driver for decoded lines aligned to this many bytes (0 = the driver's choice)",
+        OFFSET(stride_align), AV_OPT_TYPE_INT, {.i64 = 64}, 0, 4096, FLAGS },
     { NULL},
 };
 
