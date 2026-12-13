@@ -515,6 +515,35 @@ static int v4l2_send_frame(AVCodecContext *avctx, const AVFrame *frame)
     return rv;
 }
 
+// Length of the parameter sets (Annex B) in front of the first picture
+// slice in buf (0 if it starts with a slice), or -1 if there is no slice
+// in buf at all (a header-only buffer).
+static int enc_header_len(enum AVCodecID codec_id, const uint8_t *buf, int size)
+{
+    int i;
+
+    for (i = 0; i + 3 < size; i++) {
+        int type, vcl;
+
+        if (buf[i] != 0 || buf[i + 1] != 0 || buf[i + 2] != 1)
+            continue;
+        if (codec_id == AV_CODEC_ID_H264) {
+            type = buf[i + 3] & 0x1f;
+            vcl  = type >= 1 && type <= 5;
+        } else {
+            type = (buf[i + 3] >> 1) & 0x3f;
+            vcl  = type < 32;
+        }
+        if (vcl) {
+            // back up over the zero_byte of a 4-byte start code
+            int start = (i > 0 && buf[i - 1] == 0) ? i - 1 : i;
+            return start;
+        }
+        i += 2;
+    }
+    return -1;
+}
+
 static int v4l2_receive_packet(AVCodecContext *avctx, AVPacket *avpkt)
 {
     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
@@ -580,6 +609,45 @@ dequeue:
     }
     if (ret)
         return (s->draining && ret == AVERROR(EAGAIN)) ? AVERROR_EOF : ret;
+
+    if (capture->first_buf == 1 &&
+        avctx->codec_id != AV_CODEC_ID_H264 && avctx->codec_id != AV_CODEC_ID_HEVC) {
+        // Only H.264 and HEVC have parameter sets to split off; for other
+        // codecs (VP8, VP9, MJPEG, ...) the 1st buffer is an ordinary frame.
+        capture->first_buf = 2;
+    }
+
+    if (capture->first_buf == 1) {
+        const int hdr_len = enc_header_len(avctx->codec_id, avpkt->data, avpkt->size);
+
+        if (hdr_len >= 0) {
+            // The 1st buffer holds a picture (e.g. CIX P1 / Arm China Linlon
+            // puts the parameter sets and the 1st picture in one buffer):
+            // take the leading parameter sets, if any, as the header and keep
+            // the whole buffer as the 1st frame.
+            capture->first_buf = 2;
+            av_freep(&s->extdata_data);
+            s->extdata_size = 0;
+            av_freep(&avctx->extradata);
+            avctx->extradata_size = 0;
+            if (hdr_len > 0) {
+                uint8_t * const data = av_malloc(hdr_len + AV_INPUT_BUFFER_PADDING_SIZE);
+                if (data == NULL)
+                    goto fail_no_mem;
+                memcpy(data, avpkt->data, hdr_len);
+                memset(data + hdr_len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+                if ((avctx->flags & AV_CODEC_FLAG_GLOBAL_HEADER) != 0) {
+                    avctx->extradata = data;
+                    avctx->extradata_size = hdr_len;
+                }
+                else {
+                    // prepended to later key frames, as for header-only buffers
+                    s->extdata_data = data;
+                    s->extdata_size = hdr_len;
+                }
+            }
+        }
+    }
 
     if (capture->first_buf == 1) {
         uint8_t * data;
