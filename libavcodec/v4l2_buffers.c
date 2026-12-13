@@ -481,9 +481,10 @@ static uint8_t * v4l2_get_drm_frame(V4L2Buffer *avbuf)
 
     case AV_PIX_FMT_NV12:
     case AV_PIX_FMT_NV21:
+    case AV_PIX_FMT_P010LE:
 
-        layer->format = avbuf->context->av_pix_fmt == AV_PIX_FMT_NV12 ?
-            DRM_FORMAT_NV12 : DRM_FORMAT_NV21;
+        layer->format = avbuf->context->av_pix_fmt == AV_PIX_FMT_NV12 ? DRM_FORMAT_NV12 :
+            avbuf->context->av_pix_fmt == AV_PIX_FMT_NV21 ? DRM_FORMAT_NV21 : DRM_FORMAT_P010;
 
         if (avbuf->num_planes > 1)
             break;
@@ -693,6 +694,7 @@ static int v4l2_buffer_buf_to_swframe(AVFrame *frame, V4L2Buffer *avbuf)
     switch (avbuf->context->av_pix_fmt) {
     case AV_PIX_FMT_NV12:
     case AV_PIX_FMT_NV21:
+    case AV_PIX_FMT_P010LE:
         if (avbuf->num_planes > 1)
             break;
         frame->linesize[1] = frame->linesize[0];

@@ -71,6 +71,9 @@ static const struct fmt_conversion {
 #ifdef V4L2_PIX_FMT_Y16
     { AV_FMT(GRAY16LE),    AV_CODEC(RAWVIDEO),    V4L2_FMT(Y16) },
 #endif
+#ifdef V4L2_PIX_FMT_P010
+    { AV_FMT(P010LE),      AV_CODEC(RAWVIDEO),    V4L2_FMT(P010) },
+#endif
 #ifdef V4L2_PIX_FMT_NV12M
     { AV_FMT(NV12),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV12M) },
 #endif
