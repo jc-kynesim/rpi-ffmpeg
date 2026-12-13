@@ -481,9 +481,10 @@ static uint8_t * v4l2_get_drm_frame(V4L2Buffer *avbuf)
 
     case AV_PIX_FMT_NV12:
     case AV_PIX_FMT_NV21:
+    case AV_PIX_FMT_P010LE:
 
-        layer->format = avbuf->context->av_pix_fmt == AV_PIX_FMT_NV12 ?
-            DRM_FORMAT_NV12 : DRM_FORMAT_NV21;
+        layer->format = avbuf->context->av_pix_fmt == AV_PIX_FMT_NV12 ? DRM_FORMAT_NV12 :
+            avbuf->context->av_pix_fmt == AV_PIX_FMT_NV21 ? DRM_FORMAT_NV21 : DRM_FORMAT_P010;
 
         if (avbuf->num_planes > 1)
             break;
@@ -693,6 +694,7 @@ static int v4l2_buffer_buf_to_swframe(AVFrame *frame, V4L2Buffer *avbuf)
     switch (avbuf->context->av_pix_fmt) {
     case AV_PIX_FMT_NV12:
     case AV_PIX_FMT_NV21:
+    case AV_PIX_FMT_P010LE:
         if (avbuf->num_planes > 1)
             break;
         frame->linesize[1] = frame->linesize[0];
@@ -820,8 +822,10 @@ static int v4l2_buffer_swframe_to_buf(const AVFrame *frame, V4L2Buffer *out)
             uint8_t * const dst = (uint8_t *)out->plane_info[0].mm_addr + offset;
 
             if (is_chroma(desc, i, num_planes)) {
-                // Is chroma
-                dst_stride >>= desc->log2_chroma_w;
+                // Is chroma: a row holds (width >> log2_chroma_w) samples of
+                // pel_strides[i] bytes, so half the luma row for YUV420 but the
+                // whole row for the interleaved NV12/NV21/P010
+                dst_stride = dst_stride / pel_strides[0] * pel_strides[i] >> desc->log2_chroma_w;
                 offset += dst_stride * (out->context->height >> desc->log2_chroma_h);
                 w = AV_CEIL_RSHIFT(w, desc->log2_chroma_w);
                 h = AV_CEIL_RSHIFT(h, desc->log2_chroma_h);
@@ -852,7 +856,13 @@ static int v4l2_buffer_swframe_to_buf(const AVFrame *frame, V4L2Buffer *out)
 
 int ff_v4l2_buffer_avframe_to_buf(const AVFrame *frame, V4L2Buffer *out, const int64_t track_ts)
 {
-    out->buf.flags = frame_is_key(frame) ?
+    // A key frame flag on an input frame means "this frame was a key frame
+    // where it came from" (every raw or decoded intra frame has it); asking an
+    // encoder for a key frame is pict_type I. Drivers can take
+    // V4L2_BUF_FLAG_KEYFRAME on an encoder input buffer as "force IDR" (CIX
+    // P1 / Arm China Linlon does), which turned every H.264/HEVC frame into
+    // an IDR. So only set it for pict_type I.
+    out->buf.flags = frame->pict_type == AV_PICTURE_TYPE_I ?
         (out->buf.flags | V4L2_BUF_FLAG_KEYFRAME) :
         (out->buf.flags & ~V4L2_BUF_FLAG_KEYFRAME);
     // Beware that colour info is held in format rather than the actual
@@ -930,6 +940,9 @@ int ff_v4l2_buffer_buf_to_avpkt(AVPacket *pkt, V4L2Buffer *avbuf)
 
     pkt->size = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->buf.m.planes[0].bytesused : avbuf->buf.bytesused;
     pkt->data = (uint8_t*)avbuf->plane_info[0].mm_addr + avbuf->planes[0].data_offset;
+    // For multi-planar buffers bytesused includes data_offset
+    if (V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type))
+        pkt->size -= FFMIN(pkt->size, avbuf->planes[0].data_offset);
     pkt->flags = 0;
 
     if (avbuf->buf.flags & V4L2_BUF_FLAG_KEYFRAME)

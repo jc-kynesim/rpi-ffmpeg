@@ -125,6 +125,9 @@ typedef struct V4L2m2mContext {
     /* Quirks */
     unsigned int quirks;
 
+    /* Decoder: align the bytesperline of CAPTURE frames to this (0 = driver's choice) */
+    int stride_align;
+
     struct dmabufs_ctl * db_ctl;
 } V4L2m2mContext;
 
@@ -132,11 +135,13 @@ typedef struct V4L2m2mPriv {
     AVClass *class;
 
     V4L2m2mContext *context;   ///< RefStruct reference
+    int stride_align;          ///< decoder: bytesperline alignment of CAPTURE frames
 
     int num_output_buffers;
     int num_capture_buffers;
     const char * dmabuf_alloc;
     enum AVPixelFormat pix_fmt;
+    int jpeg_quality;          ///< mjpeg_v4l2m2m: 1-100, 0 = from -q:v or driver default
 } V4L2m2mPriv;
 
 /**

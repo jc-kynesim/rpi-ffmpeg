@@ -250,6 +250,21 @@ copy_extradata(AVCodecContext * const avctx,
     *pdst_len = 0;
     av_freep(pdst_data);
 
+    // AV1: don't send extradata. It is prepended to the first packet, and
+    // the stateful CIX P1 / Arm China Linlon decoder can't take it: an av1C
+    // header loses everything up to the next keyframe, bare configOBUs make
+    // every frame wrong. Keyframes carry the sequence header in-band, as
+    // the AV1 bitstream requires before the first frame.
+    if (avctx->codec_id == AV_CODEC_ID_AV1)
+        return 0;
+
+    // VP8/VP9: the same. Their bitstreams have no out-of-band headers; what
+    // can be in extradata is a vpcC record (MP4, or what Firefox makes from
+    // the first keyframe), which only describes the stream. Prepended to the
+    // first packet it costs everything up to the next keyframe.
+    if (avctx->codec_id == AV_CODEC_ID_VP8 || avctx->codec_id == AV_CODEC_ID_VP9)
+        return 0;
+
     if (avctx->codec_id == AV_CODEC_ID_H264)
         len = h264_xd_copy(src_data, src_len, NULL);
     else
@@ -360,7 +375,10 @@ set_best_effort_pts(AVCodecContext *const avctx,
 
     // We can't emulate what s/w does in a useful manner and using the
     // "correct" answer seems to just confuse things.
-    frame->pkt_dts               = frame->pts;
+    // Without a PTS keep the DTS of the packet: it is the only time the caller
+    // gets (the generic code recalculates best_effort_timestamp from these two)
+    if (frame->pts != AV_NOPTS_VALUE)
+        frame->pkt_dts           = frame->pts;
     av_log(avctx, AV_LOG_TRACE, "Out PTS=%" PRId64 "/%"PRId64", DTS=%" PRId64 "\n",
            frame->pts, frame->best_effort_timestamp, frame->pkt_dts);
 }
@@ -801,6 +819,20 @@ avprofile_to_v4l2(const enum AVCodecID codec_id, const int avprofile)
 //                    V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_HIGH		= 17,
             }
             break;
+        case AV_CODEC_ID_HEVC:
+            switch (avprofile) {
+                case AV_PROFILE_HEVC_MAIN:
+                    return V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN;
+                case AV_PROFILE_HEVC_MAIN_10:
+                    return V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10;
+                case AV_PROFILE_HEVC_MAIN_STILL_PICTURE:
+                    return V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE;
+                default:
+                    // Range extensions (12-bit, 4:2:2, 4:4:4) etc.: V4L2 has
+                    // no profile for them
+                    break;
+            }
+            break;
         case AV_CODEC_ID_MPEG2VIDEO:
         case AV_CODEC_ID_MPEG4:
         case AV_CODEC_ID_VC1:
@@ -824,6 +856,16 @@ check_profile(AVCodecContext *const avctx, V4L2m2mContext *const s)
     struct v4l2_querymenu query_menu;
     uint32_t profile_id;
 
+    // VP9 profile 2 is 10 or 12-bit, so the profile doesn't tell. No decoder
+    // format known here has more than 10 bits.
+    if (avctx->codec_id == AV_CODEC_ID_VP9) {
+        const AVPixFmtDescriptor * const desc = av_pix_fmt_desc_get(avctx->pix_fmt);
+        if (desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL) && desc->comp[0].depth > 10) {
+            av_log(avctx, AV_LOG_VERBOSE, "%d-bit VP9 not supported\n", desc->comp[0].depth);
+            return AVERROR(ENOENT);
+        }
+    }
+
     // An unset profile is almost certainly zero or -99 - do not reject
     if (avctx->profile <= 0) {
         av_log(avctx, AV_LOG_VERBOSE, "Profile %d <= 0 - check skipped\n", avctx->profile);
@@ -840,6 +882,9 @@ check_profile(AVCodecContext *const avctx, V4L2m2mContext *const s)
             break;
         case AV_CODEC_ID_H264:
             profile_id = V4L2_CID_MPEG_VIDEO_H264_PROFILE;
+            break;
+        case AV_CODEC_ID_HEVC:
+            profile_id = V4L2_CID_MPEG_VIDEO_HEVC_PROFILE;
             break;
         case AV_CODEC_ID_VP8:
             profile_id = V4L2_CID_MPEG_VIDEO_VP8_PROFILE;
@@ -1411,6 +1456,8 @@ static const AVOption options[] = {
         OFFSET(num_capture_buffers), AV_OPT_TYPE_INT, {.i64 = 20}, 2, INT_MAX, FLAGS },
     { "pixel_format", "Pixel format to be used by the decoder", OFFSET(pix_fmt), AV_OPT_TYPE_PIXEL_FMT, {.i64 = AV_PIX_FMT_NONE}, AV_PIX_FMT_NONE, AV_PIX_FMT_NB, FLAGS },
     { "dmabuf_alloc", "Dmabuf alloc method", OFFSET(dmabuf_alloc), AV_OPT_TYPE_STRING, {.str = NULL}, 0, 0, FLAGS },
+    { "stride_align", "Ask the driver for decoded lines aligned to this many bytes (0 = the driver's choice)",
+        OFFSET(stride_align), AV_OPT_TYPE_INT, {.i64 = 64}, 0, 4096, FLAGS },
     { NULL},
 };
 
@@ -1458,3 +1505,4 @@ M2MDEC(vc1 ,  "VC1",   AV_CODEC_ID_VC1,        NULL);
 M2MDEC(vp8,   "VP8",   AV_CODEC_ID_VP8,        NULL);
 M2MDEC(vp9,   "VP9",   AV_CODEC_ID_VP9,        NULL);
 M2MDEC(av1,   "AV1",   AV_CODEC_ID_AV1,        NULL);
+M2MDEC(mjpeg, "MJPEG", AV_CODEC_ID_MJPEG,      NULL);

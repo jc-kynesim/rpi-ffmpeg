@@ -403,6 +403,7 @@ int ff_v4l2_m2m_create_context(V4L2m2mPriv *priv, V4L2m2mContext **s)
 
     /* populate it */
     priv->context->capture.num_buffers = priv->num_capture_buffers;
+    priv->context->stride_align = priv->stride_align;
     priv->context->output.num_buffers  = priv->num_output_buffers;
     priv->context->self_ref = priv->context;
     priv->context->fd = -1;
