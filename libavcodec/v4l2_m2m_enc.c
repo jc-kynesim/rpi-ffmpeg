@@ -733,6 +733,26 @@ dequeue:
         avpkt->data = buf->data;
     }
 
+    // VP9: a frame must not end in a byte that looks like a superframe
+    // marker (110xxxxx), or decoders parse a superframe index that isn't
+    // there. libvpx appends a zero byte in that case; the CIX P1 (Arm China
+    // Linlon) encoder doesn't, so about 1 frame in 8 was undecodable.
+    if (avctx->codec_id == AV_CODEC_ID_VP9 && avpkt->size > 0 &&
+        (avpkt->data[avpkt->size - 1] & 0xe0) == 0xc0) {
+        AVBufferRef * const buf = av_buffer_alloc(avpkt->size + 1 + AV_INPUT_BUFFER_PADDING_SIZE);
+        if (buf == NULL)
+            goto fail_no_mem;
+
+        memcpy(buf->data, avpkt->data, avpkt->size);
+        buf->data[avpkt->size] = 0;
+        memset(buf->data + avpkt->size + 1, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+        av_buffer_unref(&avpkt->buf);
+
+        avpkt->buf = buf;
+        avpkt->data = buf->data;
+        avpkt->size += 1;
+    }
+
     capture->first_buf = 0;
     return 0;
 
