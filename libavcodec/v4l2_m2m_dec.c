@@ -258,6 +258,13 @@ copy_extradata(AVCodecContext * const avctx,
     if (avctx->codec_id == AV_CODEC_ID_AV1)
         return 0;
 
+    // VP8/VP9: the same. Their bitstreams have no out-of-band headers; what
+    // can be in extradata is a vpcC record (MP4, or what Firefox makes from
+    // the first keyframe), which only describes the stream. Prepended to the
+    // first packet it costs everything up to the next keyframe.
+    if (avctx->codec_id == AV_CODEC_ID_VP8 || avctx->codec_id == AV_CODEC_ID_VP9)
+        return 0;
+
     if (avctx->codec_id == AV_CODEC_ID_H264)
         len = h264_xd_copy(src_data, src_len, NULL);
     else
