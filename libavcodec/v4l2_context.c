@@ -651,6 +651,10 @@ get_qbuf(V4L2Context * const ctx, V4L2Buffer ** const ppavbuf, const int timeout
 
         if ((pfd.revents & POLLERR) != 0) {
             av_log(avctx, AV_LOG_WARNING, "V4L2 %s POLLERR\n", ctx->name);
+            // The queue is dead until the next streamoff. Report the error
+            // once and EOF from then on, or callers that drain until EOF
+            // (ffmpeg does) never return.
+            ctx->done = 1;
             return AVERROR_UNKNOWN;
         }
 
