@@ -934,6 +934,9 @@ int ff_v4l2_buffer_buf_to_avpkt(AVPacket *pkt, V4L2Buffer *avbuf)
 
     pkt->size = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->buf.m.planes[0].bytesused : avbuf->buf.bytesused;
     pkt->data = (uint8_t*)avbuf->plane_info[0].mm_addr + avbuf->planes[0].data_offset;
+    // For multi-planar buffers bytesused includes data_offset
+    if (V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type))
+        pkt->size -= FFMIN(pkt->size, avbuf->planes[0].data_offset);
     pkt->flags = 0;
 
     if (avbuf->buf.flags & V4L2_BUF_FLAG_KEYFRAME)
