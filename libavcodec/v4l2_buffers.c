@@ -822,8 +822,10 @@ static int v4l2_buffer_swframe_to_buf(const AVFrame *frame, V4L2Buffer *out)
             uint8_t * const dst = (uint8_t *)out->plane_info[0].mm_addr + offset;
 
             if (is_chroma(desc, i, num_planes)) {
-                // Is chroma
-                dst_stride >>= desc->log2_chroma_w;
+                // Is chroma: a row holds (width >> log2_chroma_w) samples of
+                // pel_strides[i] bytes, so half the luma row for YUV420 but the
+                // whole row for the interleaved NV12/NV21/P010
+                dst_stride = dst_stride / pel_strides[0] * pel_strides[i] >> desc->log2_chroma_w;
                 offset += dst_stride * (out->context->height >> desc->log2_chroma_h);
                 w = AV_CEIL_RSHIFT(w, desc->log2_chroma_w);
                 h = AV_CEIL_RSHIFT(h, desc->log2_chroma_h);
