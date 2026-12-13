@@ -819,6 +819,20 @@ avprofile_to_v4l2(const enum AVCodecID codec_id, const int avprofile)
 //                    V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_HIGH		= 17,
             }
             break;
+        case AV_CODEC_ID_HEVC:
+            switch (avprofile) {
+                case AV_PROFILE_HEVC_MAIN:
+                    return V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN;
+                case AV_PROFILE_HEVC_MAIN_10:
+                    return V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10;
+                case AV_PROFILE_HEVC_MAIN_STILL_PICTURE:
+                    return V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE;
+                default:
+                    // Range extensions (12-bit, 4:2:2, 4:4:4) etc.: V4L2 has
+                    // no profile for them
+                    break;
+            }
+            break;
         case AV_CODEC_ID_MPEG2VIDEO:
         case AV_CODEC_ID_MPEG4:
         case AV_CODEC_ID_VC1:
@@ -858,6 +872,9 @@ check_profile(AVCodecContext *const avctx, V4L2m2mContext *const s)
             break;
         case AV_CODEC_ID_H264:
             profile_id = V4L2_CID_MPEG_VIDEO_H264_PROFILE;
+            break;
+        case AV_CODEC_ID_HEVC:
+            profile_id = V4L2_CID_MPEG_VIDEO_HEVC_PROFILE;
             break;
         case AV_CODEC_ID_VP8:
             profile_id = V4L2_CID_MPEG_VIDEO_VP8_PROFILE;
