@@ -856,7 +856,13 @@ static int v4l2_buffer_swframe_to_buf(const AVFrame *frame, V4L2Buffer *out)
 
 int ff_v4l2_buffer_avframe_to_buf(const AVFrame *frame, V4L2Buffer *out, const int64_t track_ts)
 {
-    out->buf.flags = frame_is_key(frame) ?
+    // A key frame flag on an input frame means "this frame was a key frame
+    // where it came from" (every raw or decoded intra frame has it); asking an
+    // encoder for a key frame is pict_type I. Drivers can take
+    // V4L2_BUF_FLAG_KEYFRAME on an encoder input buffer as "force IDR" (CIX
+    // P1 / Arm China Linlon does), which turned every H.264/HEVC frame into
+    // an IDR. So only set it for pict_type I.
+    out->buf.flags = frame->pict_type == AV_PICTURE_TYPE_I ?
         (out->buf.flags | V4L2_BUF_FLAG_KEYFRAME) :
         (out->buf.flags & ~V4L2_BUF_FLAG_KEYFRAME);
     // Beware that colour info is held in format rather than the actual
