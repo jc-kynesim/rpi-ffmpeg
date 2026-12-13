@@ -240,6 +240,30 @@ static int v4l2_prepare_encoder(V4L2m2mContext *s)
         avctx->codec_id, avctx->profile, avctx->framerate.num, avctx->framerate.den,
         avctx->max_b_frames, avctx->gop_size, avctx->bit_rate, avctx->qmin, avctx->qmax);
 
+    if (avctx->codec_id == AV_CODEC_ID_MJPEG) {
+        // JPEG quality 1-100 (V4L2_CID_JPEG_COMPRESSION_QUALITY, JPEG control
+        // class, so not through v4l2_set_ext_ctrl). From -quality, else from
+        // -q:v (2 = best ... 31 = worst, as for the native mjpeg encoder).
+        const V4L2m2mPriv * const priv = avctx->priv_data;
+        int quality = priv->jpeg_quality;
+
+        if (!quality && (avctx->flags & AV_CODEC_FLAG_QSCALE)) {
+            const int q = av_clip(avctx->global_quality / FF_QP2LAMBDA, 1, 31);
+            quality = av_clip(100 - (q - 1) * 100 / 31, 1, 100);
+        }
+        if (quality) {
+            struct v4l2_control ctrl = {
+                .id    = V4L2_CID_JPEG_COMPRESSION_QUALITY,
+                .value = quality,
+            };
+            if (ioctl(s->fd, VIDIOC_S_CTRL, &ctrl) < 0)
+                av_log(avctx, AV_LOG_WARNING, "Failed to set JPEG quality %d: %s\n",
+                       quality, strerror(errno));
+            else
+                av_log(avctx, AV_LOG_DEBUG, "Encoder: JPEG quality = %d\n", quality);
+        }
+    }
+
     switch (avctx->codec_id) {
     case AV_CODEC_ID_H264:
         if (avctx->profile != AV_PROFILE_UNKNOWN) {
@@ -844,6 +868,13 @@ static const AVOption options[] = {
     { NULL },
 };
 
+static const AVOption mjpeg_options[] = {
+    V4L_M2M_CAPTURE_OPTS,
+    { "quality", "JPEG quality 1-100 (0: from -q:v, else the driver's default)",
+        OFFSET(jpeg_quality), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 100, FLAGS },
+    { NULL },
+};
+
 static const FFCodecDefault v4l2_m2m_defaults[] = {
     { "qmin", "-1" },
     { "qmax", "-1" },
@@ -859,6 +890,11 @@ static const FFCodecDefault v4l2_m2m_defaults[] = {
     };
 
 #define M2MENC(NAME, LONGNAME, OPTIONS_NAME, CODEC) \
+    M2MENC_RANGE(NAME, LONGNAME, OPTIONS_NAME, CODEC, AVCOL_RANGE_MPEG)
+
+// JPEG (JFIF) is full range; the V4L2 encoder stores the sample values as it
+// gets them, so MJPEG asks for full-range input and lets ffmpeg convert.
+#define M2MENC_RANGE(NAME, LONGNAME, OPTIONS_NAME, CODEC, RANGE) \
     M2MENC_CLASS(NAME, OPTIONS_NAME) \
     const FFCodec ff_ ## NAME ## _v4l2m2m_encoder = { \
         .p.name         = #NAME "_v4l2m2m" , \
@@ -872,7 +908,7 @@ static const FFCodecDefault v4l2_m2m_defaults[] = {
         .close          = v4l2_encode_close, \
         .defaults       = v4l2_m2m_defaults, \
         .p.capabilities = AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_DELAY, \
-        .color_ranges   = AVCOL_RANGE_MPEG, \
+        .color_ranges   = RANGE, \
         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
                           FF_CODEC_CAP_INIT_CLEANUP, \
         .p.wrapper_name = "v4l2m2m", \
@@ -884,3 +920,4 @@ M2MENC(h264, "H.264", options,       AV_CODEC_ID_H264);
 M2MENC(hevc, "HEVC",  options,       AV_CODEC_ID_HEVC);
 M2MENC(vp8,  "VP8",   options,       AV_CODEC_ID_VP8);
 M2MENC(vp9,  "VP9",   options,       AV_CODEC_ID_VP9);
+M2MENC_RANGE(mjpeg, "MJPEG", mjpeg_options, AV_CODEC_ID_MJPEG, AVCOL_RANGE_JPEG);

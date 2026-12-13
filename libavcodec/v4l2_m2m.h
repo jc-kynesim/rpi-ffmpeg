@@ -141,6 +141,7 @@ typedef struct V4L2m2mPriv {
     int num_capture_buffers;
     const char * dmabuf_alloc;
     enum AVPixelFormat pix_fmt;
+    int jpeg_quality;          ///< mjpeg_v4l2m2m: 1-100, 0 = from -q:v or driver default
 } V4L2m2mPriv;
 
 /**
