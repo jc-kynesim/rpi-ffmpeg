@@ -856,6 +856,16 @@ check_profile(AVCodecContext *const avctx, V4L2m2mContext *const s)
     struct v4l2_querymenu query_menu;
     uint32_t profile_id;
 
+    // VP9 profile 2 is 10 or 12-bit, so the profile doesn't tell. No decoder
+    // format known here has more than 10 bits.
+    if (avctx->codec_id == AV_CODEC_ID_VP9) {
+        const AVPixFmtDescriptor * const desc = av_pix_fmt_desc_get(avctx->pix_fmt);
+        if (desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL) && desc->comp[0].depth > 10) {
+            av_log(avctx, AV_LOG_VERBOSE, "%d-bit VP9 not supported\n", desc->comp[0].depth);
+            return AVERROR(ENOENT);
+        }
+    }
+
     // An unset profile is almost certainly zero or -99 - do not reject
     if (avctx->profile <= 0) {
         av_log(avctx, AV_LOG_VERBOSE, "Profile %d <= 0 - check skipped\n", avctx->profile);
