@@ -1181,8 +1181,12 @@ static int mkv_assemble_native_codecprivate(AVFormatContext *s, AVIOContext *dyn
             *size_to_reserve = MAX_H264_HEADER_SIZE;
         break;
     case AV_CODEC_ID_HEVC:
-        return ff_isom_write_hvcc(dyn_cp, extradata,
-                                  extradata_size, 0, s);
+        if (extradata_size)
+            return ff_isom_write_hvcc(dyn_cp, extradata,
+                                      extradata_size, 0, s);
+        else
+            *size_to_reserve = MAX_H264_HEADER_SIZE;
+        break;
     case AV_CODEC_ID_VVC:
         return ff_isom_write_vvcc(dyn_cp, extradata,
                                   extradata_size, 0);
@@ -3119,8 +3123,9 @@ static int mkv_check_new_extra_data(AVFormatContext *s, const AVPacket *pkt)
         } else if (!par->extradata_size)
             return AVERROR_INVALIDDATA;
         break;
-    // H264 V4L2 has a similar issue
+    // H264 and HEVC V4L2 have a similar issue
     case AV_CODEC_ID_H264:
+    case AV_CODEC_ID_HEVC:
         if (side_data_size && mkv->track.bc && !par->extradata_size) {
             ret = mkv_update_codecprivate(s, mkv, side_data, side_data_size,
                                           par, mkv->track.bc, track, 0);
@@ -3598,7 +3603,11 @@ static int mkv_init(struct AVFormatContext *s)
             break;
         case AV_CODEC_ID_HEVC:
         case AV_CODEC_ID_VVC:
-            if (((par->codec_id == AV_CODEC_ID_H264 && par->extradata_size > 0) ||
+            // HEVC without extradata: as for H.264 above, the encoder
+            // (v4l2m2m) sends Annex B and the parameter sets come later
+            if (par->codec_id == AV_CODEC_ID_HEVC && par->extradata_size == 0)
+                track->reformat = mkv_reformat_h2645;
+            else if (((par->codec_id == AV_CODEC_ID_H264 && par->extradata_size > 0) ||
                  (par->codec_id == AV_CODEC_ID_HEVC && par->extradata_size > 6) ||
                  (par->codec_id == AV_CODEC_ID_VVC  && par->extradata_size >= 6)) &&
                 (AV_RB24(par->extradata) == 1 || AV_RB32(par->extradata) == 1))
