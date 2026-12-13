@@ -375,7 +375,10 @@ set_best_effort_pts(AVCodecContext *const avctx,
 
     // We can't emulate what s/w does in a useful manner and using the
     // "correct" answer seems to just confuse things.
-    frame->pkt_dts               = frame->pts;
+    // Without a PTS keep the DTS of the packet: it is the only time the caller
+    // gets (the generic code recalculates best_effort_timestamp from these two)
+    if (frame->pts != AV_NOPTS_VALUE)
+        frame->pkt_dts           = frame->pts;
     av_log(avctx, AV_LOG_TRACE, "Out PTS=%" PRId64 "/%"PRId64", DTS=%" PRId64 "\n",
            frame->pts, frame->best_effort_timestamp, frame->pkt_dts);
 }
