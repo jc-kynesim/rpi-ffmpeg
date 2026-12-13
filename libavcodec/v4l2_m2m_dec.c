@@ -250,6 +250,14 @@ copy_extradata(AVCodecContext * const avctx,
     *pdst_len = 0;
     av_freep(pdst_data);
 
+    // AV1: don't send extradata. It is prepended to the first packet, and
+    // the stateful CIX P1 / Arm China Linlon decoder can't take it: an av1C
+    // header loses everything up to the next keyframe, bare configOBUs make
+    // every frame wrong. Keyframes carry the sequence header in-band, as
+    // the AV1 bitstream requires before the first frame.
+    if (avctx->codec_id == AV_CODEC_ID_AV1)
+        return 0;
+
     if (avctx->codec_id == AV_CODEC_ID_H264)
         len = h264_xd_copy(src_data, src_len, NULL);
     else
