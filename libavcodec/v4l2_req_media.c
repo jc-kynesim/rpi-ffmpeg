@@ -1211,6 +1211,7 @@ static void queue_dst_wait_no_waiting(struct buf_pool *const bp)
             break;
 
         qent_dst_wait(be_dst);
+        qent_dst_unref(&be_dst);
     }
 }
 
