@@ -767,6 +767,7 @@ static int v4l2_request_hevc_start_frame(AVCodecContext *avctx,
     {
         if ((rd->qe_dst = mediabufs_dst_qent_alloc(ctx->mbufs, ctx->dbufs)) == NULL) {
             av_log(avctx, AV_LOG_ERROR, "%s: Failed to get dst buffer\n", __func__);
+            decode_q_remove(&ctx->decode_q, &rd->decode_ent);
             return AVERROR(ENOMEM);
         }
     }
